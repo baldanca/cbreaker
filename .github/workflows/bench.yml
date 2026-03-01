@@ -1,0 +1,58 @@
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *" # daily at 03:00 UTC
+
+permissions:
+  contents: write
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Run benchmarks
+        run: |
+          set -euo pipefail
+          go test ./... -run=^$ -bench=. -benchmem -count=10 | tee bench.txt
+
+      - name: Update benchmark badge (closed path)
+        run: |
+          set -euo pipefail
+          # Extract one representative line (adjust benchmark name if needed)
+          line="$(grep -E 'BenchmarkCompare_cbreaker_Execute_Closed' -m 1 bench.txt || true)"
+          if [ -z "$line" ]; then
+            # fallback to any Execute_Closed bench
+            line="$(grep -E 'Execute_Closed' -m 1 bench.txt || true)"
+          fi
+
+          # Parse ns/op (Go bench format: ... <N> <ns> ns/op ...)
+          ns="$(echo "$line" | awk '{for(i=1;i<=NF;i++){if($i ~ /ns\/op/){print $(i-1); exit}}}')"
+          if [ -z "$ns" ]; then ns="n/a"; fi
+
+          mkdir -p .github/badges
+          cat > .github/badges/bench.json <<EOF
+          {
+            "schemaVersion": 1,
+            "label": "bench",
+            "message": "${ns} ns/op",
+            "color": "brightgreen"
+          }
+          EOF
+
+      - name: Commit badge + bench artifact
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add .github/badges/bench.json bench.txt || true
+          git commit -m "chore: update benchmark badge" || exit 0
+          git push
